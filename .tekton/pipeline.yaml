@@ -1,0 +1,66 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: hello-api-pipeline
+spec:
+  params:
+    - name: IMAGE
+    - name: repo-url
+    - name: revision
+  workspaces:
+    - name: shared-data
+    - name: dockerconfig
+  tasks:
+    - name: clone
+      taskRef:
+        name: git-clone
+        kind: ClusterTask
+      workspaces:
+        - name: output
+          workspace: shared-data
+      params:
+        - name: url
+          value: $(params.repo-url)
+        - name: revision
+          value: $(params.revision)
+
+    - name: test
+      runAfter: [clone]
+      taskSpec:
+        workspaces:
+          - name: source
+        steps:
+          - name: pytest
+            image: python:3.12-slim
+            workingDir: $(workspaces.source.path)
+            script: |
+              pip install -r requirements.txt -q
+              pytest tests/ -v
+      workspaces:
+        - name: source
+          workspace: shared-data
+
+    - name: build-push
+      runAfter: [test]
+      taskSpec:
+        params:
+          - name: IMAGE
+        workspaces:
+          - name: source
+          - name: dockerconfig
+            mountPath: /kaniko/.docker
+        steps:
+          - name: kaniko
+            image: gcr.io/kaniko-project/executor:latest
+            args:
+              - --context=$(workspaces.source.path)
+              - --dockerfile=$(workspaces.source.path)/Dockerfile
+              - --destination=$(params.IMAGE)
+      params:
+        - name: IMAGE
+          value: $(params.IMAGE)
+      workspaces:
+        - name: source
+          workspace: shared-data
+        - name: dockerconfig
+          workspace: dockerconfig
